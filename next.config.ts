@@ -1,31 +1,29 @@
 import type { NextConfig } from "next";
-import withSerwistInit from "@serwist/next";
-
-const withSerwist = withSerwistInit({
-  swSrc: "app/sw.ts",
-  swDest: "public/sw.js",
-  cacheOnNavigation: true,
-  reloadOnOnline: true,
-  disable: process.env.NODE_ENV === "development",
-});
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  images: {
-    remotePatterns: [{ protocol: "http", hostname: "localhost" }],
-  },
-  async redirects() {
+  // /api/proxy/* forwards to Django, whose URLs end in "/" - do not 308-redirect them first.
+  skipTrailingSlashRedirect: true,
+  async headers() {
     return [
       {
-        source: "/",
-        destination: "/dashboard",
-        permanent: true,
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+      {
+        // The service worker must always be re-checked so updates reach users.
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+        ],
       },
     ];
   },
-  experimental: {
-    optimizeCss: true,
-  },
 };
 
-export default withSerwist(nextConfig);
+export default nextConfig;
