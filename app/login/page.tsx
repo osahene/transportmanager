@@ -19,7 +19,7 @@ declare global {
   }
 }
 
-const CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+const CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const DEV_LOGIN = process.env.NEXT_PUBLIC_DEV_LOGIN === "true";
 
 const highlights = [
@@ -124,7 +124,7 @@ function LoginForm() {
               </>
             ) : (
               <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning-text">
-                Google sign-in isn&apos;t configured. Set <code>NEXT_PUBLIC_GOOGLE_CLIENT_ID</code>.
+                Google sign-in isn&apos;t configured. Set <code>GOOGLE_CLIENT_ID</code>.
               </p>
             )}
             {busy && (
