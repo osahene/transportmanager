@@ -20,9 +20,16 @@ export const dueToday = (bookings: Booking[]) => bookings.filter((b) => ON_RENT.
 export const pickupsToday = (bookings: Booking[]) =>
   bookings.filter((b) => ["reserved", "rented"].includes(b.status) && b.start_date === todayISO());
 
+/** Money received so far, net of refunds. */
 export function paidAmount(b: Booking) {
-  return b.payment_status === "paid" ? num(b.total_amount) : num(b.amount_paid);
+  return b.amount_paid != null ? num(b.amount_paid) : b.payment_status === "paid" ? num(b.total_amount) : 0;
 }
+
+/** Rental total plus any late charge. */
+export const amountDue = (b: Booking) => (b.amount_due != null ? num(b.amount_due) : num(b.total_amount) + num(b.penalty_amount));
+
+export const balanceDue = (b: Booking) =>
+  b.status === "cancelled" ? 0 : b.balance_due != null ? num(b.balance_due) : Math.max(0, amountDue(b) - paidAmount(b));
 
 /** Late-return estimate shown before marking a car returned (the server computes the final figure). */
 export function latePenalty(endDate: string, returnedAt: Date, dailyRate: number) {
@@ -33,9 +40,13 @@ export function latePenalty(endDate: string, returnedAt: Date, dailyRate: number
   return { daysLate, amount: Math.round(daysLate * dailyRate * 1.1 * 100) / 100 };
 }
 
-/** Receipt breakdown: the daily rate is tax-inclusive. */
+/**
+ * Price breakdown. Rates are tax-inclusive, so the tax inside an amount is amount x r / (1 + r)
+ * (12/112 of it at 12%), worked out after the discount.
+ */
 export function priceBreakdown(dailyRate: number, days: number, discount: number) {
   const gross = dailyRate * days;
-  const tax = gross * VAT_RATE;
-  return { netDaily: dailyRate * (1 - VAT_RATE), subtotal: gross - tax, tax, discount, total: Math.max(0, gross - discount) };
+  const total = Math.max(0, gross - discount);
+  const net = total / (1 + VAT_RATE);
+  return { gross, discount, total, net, tax: total - net };
 }

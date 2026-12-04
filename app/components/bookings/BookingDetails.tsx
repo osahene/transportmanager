@@ -4,26 +4,28 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useReactToPrint } from "react-to-print";
 import toast from "react-hot-toast";
-import { Ban, Banknote, CalendarPlus, KeyRound, Mail, MessageSquare, Phone, Printer, Undo2 } from "lucide-react";
+import { Ban, Banknote, CalendarPlus, ClipboardCheck, KeyRound, Mail, MessageSquare, Phone, Printer, Undo2 } from "lucide-react";
 import Modal from "../ui/Modal";
 import { StatusBadge } from "../ui/Badge";
 import { DetailRow, Field, Skeleton } from "../ui/Controls";
 import Receipt, { receiptFromBooking } from "../print/Receipt";
+import ConditionCheck, { conditionPayload, emptyCondition } from "../cars/ConditionCheck";
 import { api } from "@/app/lib/api";
 import { keys, useBooking, useStaff } from "@/app/lib/queries";
-import { daysBetween, latePenalty, ON_RENT, paidAmount, todayISO } from "@/app/lib/bookingRules";
-import { carOf, num, type Booking } from "@/app/lib/types";
-import { formatDate, formatMoney, titleCase } from "@/app/lib/format";
+import { amountDue, balanceDue, daysBetween, latePenalty, ON_RENT, paidAmount, todayISO } from "@/app/lib/bookingRules";
+import { carOf, num, type Booking, type Inspection } from "@/app/lib/types";
+import { formatDate, formatDateTime, formatMoney, titleCase } from "@/app/lib/format";
 import { apiErrorMessage } from "@/app/lib/errors";
 import { isQueuedOfflineError } from "@/app/lib/client";
 
-type Action = "return" | "extend" | "cancel" | "payment" | null;
+type Action = "handover" | "return" | "extend" | "cancel" | "payment" | null;
 
 function useRefresh() {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ queryKey: keys.bookings });
     void qc.invalidateQueries({ queryKey: keys.cars });
+    void qc.invalidateQueries({ queryKey: keys.incidents });
   };
 }
 
@@ -39,43 +41,91 @@ async function run(fn: () => Promise<unknown>, success: string, onDone: () => vo
   }
 }
 
-function ReturnForm({ booking, onDone }: { booking: Booking; onDone: () => void }) {
-  const [time, setTime] = useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
-  const [mileage, setMileage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const penalty = latePenalty(booking.end_date, new Date(time), num(booking.daily_rate));
+function HandoverForm({ booking, onDone }: { booking: Booking; onDone: () => void }) {
   const car = carOf(booking);
+  const [check, setCheck] = useState(() => ({ ...emptyCondition(), odometer: car?.mileage ? String(car.mileage) : "" }));
+  const [busy, setBusy] = useState(false);
   return (
     <form
       className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
+        await run(() => api.pickUpBooking(booking.id, conditionPayload(check)), "Car handed over - booking is now on rent", onDone);
+        setBusy(false);
+      }}
+    >
+      <p className="text-sm text-muted">Walk round the car with the customer and record how it leaves. This is what the return is checked against.</p>
+      <ConditionCheck id="ho" value={check} onChange={setCheck} lastOdometer={car?.mileage} damageLabel="Existing damage (agreed with the customer)" />
+      <button type="submit" className="btn btn-primary w-full" disabled={busy || !check.odometer}>
+        {busy ? "Saving…" : "Confirm handover"}
+      </button>
+    </form>
+  );
+}
+
+function ReturnForm({ booking, onDone }: { booking: Booking; onDone: () => void }) {
+  const [time, setTime] = useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
+  const out = booking.inspections?.find((i) => i.kind === "pickup");
+  const car = carOf(booking);
+  const [check, setCheck] = useState(emptyCondition);
+  const [estimate, setEstimate] = useState("");
+  const [busy, setBusy] = useState(false);
+  const penalty = latePenalty(booking.end_date, new Date(time), num(booking.daily_rate));
+  const km = out?.odometer != null && check.odometer ? Number(check.odometer) - out.odometer : null;
+  const fuelShort = out?.fuel_level != null && check.fuel < out.fuel_level;
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        const body = conditionPayload(check);
         await run(
-          () => api.returnBooking(booking.id, { actual_return_time: new Date(time).toISOString(), return_mileage: mileage ? Number(mileage) : undefined }),
-          "Car returned and marked available",
+          () =>
+            api.returnBooking(booking.id, {
+              ...body,
+              actual_return_time: new Date(time).toISOString(),
+              return_mileage: body.odometer,
+              damage_estimate: estimate ? Number(estimate) : undefined,
+            }),
+          check.damage.trim() ? "Car returned - damage logged for follow-up" : "Car returned",
           onDone
         );
         setBusy(false);
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Returned at" htmlFor="rt-time" required>
-          <input id="rt-time" type="datetime-local" required className="input" value={time} onChange={(e) => setTime(e.target.value)} />
+      <Field label="Returned at" htmlFor="rt-time" required>
+        <input id="rt-time" type="datetime-local" required className="input" value={time} onChange={(e) => setTime(e.target.value)} />
+      </Field>
+      <ConditionCheck id="rt" value={check} onChange={setCheck} lastOdometer={out?.odometer ?? car?.mileage ?? undefined} damageLabel="New damage or missing items" />
+      {check.damage.trim() && (
+        <Field label="Estimated repair cost (GH₵)" htmlFor="rt-est" hint="Logged as an open incident so the charge can be followed up.">
+          <input id="rt-est" type="number" min={0} step="0.01" className="input" value={estimate} onChange={(e) => setEstimate(e.target.value)} />
         </Field>
-        <Field label="Odometer (km)" htmlFor="rt-km" hint={car ? `Last recorded: ${car.mileage?.toLocaleString()} km` : undefined}>
-          <input id="rt-km" type="number" min={car?.mileage ?? 0} className="input" value={mileage} onChange={(e) => setMileage(e.target.value)} />
-        </Field>
+      )}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {km !== null && km >= 0 && (
+          <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-foreground">
+            Driven <strong>{km.toLocaleString()} km</strong> since handover
+          </p>
+        )}
+        {fuelShort && (
+          <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning-text">
+            Left with {out?.fuel_level}% fuel, back with {check.fuel}%.
+          </p>
+        )}
       </div>
+      {!out && <p className="text-xs text-muted">No handover check was recorded for this rental, so distance and fuel can&apos;t be compared.</p>}
       {penalty.daysLate > 0 ? (
         <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-text">
-          Returned {penalty.daysLate} day{penalty.daysLate === 1 ? "" : "s"} late. Late charge ≈ <strong>{formatMoney(penalty.amount)}</strong> (daily rate + 10%). Collect it before
-          handing back the deposit.
+          Returned {penalty.daysLate} day{penalty.daysLate === 1 ? "" : "s"} late. Late charge ≈ <strong>{formatMoney(penalty.amount)}</strong> (daily rate + 10%) is added to
+          the balance.
         </p>
       ) : (
         <p className="rounded-lg bg-success-soft px-3 py-2 text-sm text-success-text">On time - no late charge.</p>
       )}
-      <button type="submit" className="btn btn-primary w-full" disabled={busy}>
+      <button type="submit" className="btn btn-primary w-full" disabled={busy || !check.odometer}>
         {busy ? "Saving…" : "Confirm return"}
       </button>
     </form>
@@ -139,33 +189,69 @@ function CancelForm({ booking, onDone }: { booking: Booking; onDone: () => void 
   );
 }
 
+const METHODS = [
+  { value: "cash", label: "Cash" },
+  { value: "mobile_money", label: "Mobile Money" },
+  { value: "pay_in_slip", label: "Bank pay-in slip" },
+  { value: "card", label: "Card" },
+];
+
 function PaymentForm({ booking, onDone }: { booking: Booking; onDone: () => void }) {
-  const balance = Math.max(0, num(booking.total_amount) - paidAmount(booking));
+  const balance = balanceDue(booking);
   const [amount, setAmount] = useState(balance.toFixed(2));
+  const [method, setMethod] = useState(booking.payment_method || "cash");
   const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
+  const needsRef = method === "mobile_money";
   return (
     <form
       className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        await run(() => api.recordPayment(booking.id, Number(amount), reference.trim() || undefined), "Payment recorded", onDone);
+        await run(() => api.recordPayment(booking.id, Number(amount), method, reference.trim() || undefined), "Payment recorded", onDone);
         setBusy(false);
       }}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Amount received (GH₵)" htmlFor="pay-amt" required hint={`Balance: ${formatMoney(balance)}`}>
           <input id="pay-amt" type="number" min={0.01} max={balance} step="0.01" required className="input" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </Field>
-        <Field label={booking.payment_method === "mobile_money" ? "MoMo transaction ID" : "Reference"} htmlFor="pay-ref">
-          <input id="pay-ref" className="input" value={reference} onChange={(e) => setReference(e.target.value)} />
+        <Field label="Paid by" htmlFor="pay-method">
+          <select id="pay-method" className="input" value={method} onChange={(e) => setMethod(e.target.value)}>
+            {METHODS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label={needsRef ? "MoMo transaction ID" : "Reference / receipt no."} htmlFor="pay-ref" required={needsRef}>
+          <input id="pay-ref" className="input" required={needsRef} value={reference} onChange={(e) => setReference(e.target.value)} />
         </Field>
       </div>
-      <button type="submit" className="btn btn-primary w-full" disabled={busy || !(Number(amount) > 0)}>
+      <button type="submit" className="btn btn-primary w-full" disabled={busy || !(Number(amount) > 0) || (needsRef && !reference.trim())}>
         {busy ? "Saving…" : "Record payment"}
       </button>
     </form>
+  );
+}
+
+function InspectionLine({ i }: { i: Inspection }) {
+  const missing = Object.entries(i.checklist ?? {})
+    .filter(([, ok]) => !ok)
+    .map(([k]) => titleCase(k.replace(/_/g, " ")));
+  return (
+    <li className="py-2 text-sm">
+      <p className="font-medium text-foreground">
+        {i.kind_display} · {formatDateTime(i.recorded_at)}
+      </p>
+      <p className="text-muted">
+        {i.odometer != null ? `${i.odometer.toLocaleString()} km` : "No odometer"} · fuel {i.fuel_level ?? "—"}%{i.recorded_by_name ? ` · by ${i.recorded_by_name}` : ""}
+      </p>
+      {missing.length > 0 && <p className="text-warning-text">Missing: {missing.join(", ")}</p>}
+      {i.damage_notes && <p className="text-danger-text">Damage: {i.damage_notes}</p>}
+    </li>
   );
 }
 
@@ -185,9 +271,11 @@ export default function BookingDetails({ bookingId, onClose }: { bookingId: stri
   const car = booking ? carOf(booking) : undefined;
   const driver = booking?.driver ? staff.find((s) => s.id === booking.driver) : undefined;
   const onRent = booking ? ON_RENT.includes(booking.status) : false;
-  const total = booking ? num(booking.total_amount) : 0;
+  const due = booking ? amountDue(booking) : 0;
   const paid = booking ? paidAmount(booking) : 0;
-  const canPay = !!booking && booking.status !== "cancelled" && !["paid", "refunded"].includes(booking.payment_status) && total - paid > 0;
+  const balance = booking ? balanceDue(booking) : 0;
+  const late = booking ? num(booking.penalty_amount) : 0;
+  const canPay = !!booking && booking.status !== "cancelled" && balance > 0;
 
   return (
     <Modal
@@ -233,18 +321,18 @@ export default function BookingDetails({ bookingId, onClose }: { bookingId: stri
         <div className="space-y-5">
           <div className="grid grid-cols-3 gap-3 rounded-xl bg-surface-muted p-4">
             <div>
-              <p className="text-xs text-muted">Total</p>
-              <p className="tabular font-semibold text-foreground">{formatMoney(total)}</p>
+              <p className="text-xs text-muted">{late ? "Due (incl. late charge)" : "Total"}</p>
+              <p className="tabular font-semibold text-foreground">{formatMoney(due)}</p>
+              {!!late && <p className="tabular text-xs text-danger-text">+ {formatMoney(late)} late</p>}
             </div>
             <div>
               <p className="text-xs text-muted">Paid</p>
               <p className="tabular font-semibold text-success-text">{formatMoney(paid)}</p>
+              {!!num(booking.refund_amount) && <p className="tabular text-xs text-muted">after {formatMoney(booking.refund_amount)} refunded</p>}
             </div>
             <div>
               <p className="text-xs text-muted">Balance</p>
-              <p className={`tabular font-semibold ${total - paid > 0 && booking.status !== "cancelled" ? "text-danger-text" : "text-foreground"}`}>
-                {formatMoney(Math.max(0, total - paid))}
-              </p>
+              <p className={`tabular font-semibold ${balance > 0 ? "text-danger-text" : "text-foreground"}`}>{formatMoney(balance)}</p>
             </div>
           </div>
 
@@ -263,10 +351,10 @@ export default function BookingDetails({ bookingId, onClose }: { bookingId: stri
               {booking.status === "reserved" && (
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className={`btn ${action === "handover" ? "btn-primary" : "btn-secondary"}`}
                   disabled={booking.start_date > todayISO()}
                   title={booking.start_date > todayISO() ? `Pickup is on ${formatDate(booking.start_date)}` : undefined}
-                  onClick={() => run(() => api.pickUpBooking(booking.id), "Car handed over - booking is now on rent", done)}
+                  onClick={() => setAction(action === "handover" ? null : "handover")}
                 >
                   <KeyRound className="size-4" /> Hand over car
                 </button>
@@ -276,7 +364,7 @@ export default function BookingDetails({ bookingId, onClose }: { bookingId: stri
                   <Banknote className="size-4" /> Record payment
                 </button>
               )}
-              {(onRent || booking.status === "reserved") && (
+              {booking.status === "reserved" && (
                 <button type="button" className={`btn ${action === "cancel" ? "btn-danger" : "btn-ghost text-danger-text"}`} onClick={() => setAction(action === "cancel" ? null : "cancel")}>
                   <Ban className="size-4" /> Cancel
                 </button>
@@ -286,6 +374,7 @@ export default function BookingDetails({ bookingId, onClose }: { bookingId: stri
 
           {action && (
             <div className="rounded-xl border border-border p-4">
+              {action === "handover" && <HandoverForm booking={booking} onDone={done} />}
               {action === "return" && <ReturnForm booking={booking} onDone={done} />}
               {action === "extend" && <ExtendForm booking={booking} onDone={done} />}
               {action === "cancel" && <CancelForm booking={booking} onDone={done} />}
@@ -328,6 +417,49 @@ export default function BookingDetails({ bookingId, onClose }: { bookingId: stri
               {booking.special_requests && <p className="mt-3 rounded-lg bg-surface-muted p-3 text-sm text-muted">&ldquo;{booking.special_requests}&rdquo;</p>}
             </section>
           </div>
+
+          {(!!booking.payments?.length || !!booking.inspections?.length) && (
+            <div className="grid gap-4 md:grid-cols-2">
+              <section className="rounded-xl border border-border p-4">
+                <h3 className="text-sm font-semibold text-foreground">Payments</h3>
+                {booking.payments?.length ? (
+                  <ul className="mt-1 divide-y divide-border">
+                    {booking.payments.map((p) => (
+                      <li key={p.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <span className="min-w-0">
+                          <span className="block text-foreground">
+                            {p.kind === "refund" ? "Refund" : p.method_display}
+                            {p.reference ? ` · ${p.reference}` : ""}
+                          </span>
+                          <span className="block text-xs text-muted">{formatDateTime(p.received_at)}</span>
+                        </span>
+                        <span className={`tabular font-medium ${p.kind === "refund" ? "text-danger-text" : "text-foreground"}`}>
+                          {p.kind === "refund" ? "− " : ""}
+                          {formatMoney(p.amount)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-muted">Nothing received yet.</p>
+                )}
+              </section>
+              <section className="rounded-xl border border-border p-4">
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                  <ClipboardCheck className="size-4" /> Condition checks
+                </h3>
+                {booking.inspections?.length ? (
+                  <ul className="mt-1 divide-y divide-border">
+                    {booking.inspections.map((i) => (
+                      <InspectionLine key={i.id} i={i} />
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-muted">No checks recorded.</p>
+                )}
+              </section>
+            </div>
+          )}
 
           {/* Hidden printable receipt */}
           <div className="hidden">

@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useReactToPrint } from "react-to-print";
 import toast from "react-hot-toast";
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, CloudOff, Loader2, Printer, UserPlus, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, CloudOff, KeyRound, Loader2, Printer, UserPlus, Users } from "lucide-react";
 import PageHeader from "@/app/components/ui/PageHeader";
 import Panel from "@/app/components/ui/Panel";
 import { DetailRow, Field, SearchInput, Segmented } from "@/app/components/ui/Controls";
@@ -98,6 +98,7 @@ export default function NewBookingPage() {
   // Result
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ReceiptData | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const receiptRef = useRef<HTMLDivElement>(null);
   const print = useReactToPrint({ contentRef: receiptRef, documentTitle: `YOS-receipt-${result?.reference ?? ""}` });
 
@@ -233,6 +234,8 @@ export default function NewBookingPage() {
       paymentMethod: { cash: "Cash", mobile_money: `Mobile Money (${momo.provider})`, pay_in_slip: "Pay-in-Slip" }[method],
       paymentStatus: method === "cash" ? "Paid" : "Pending",
       paymentRef: method === "mobile_money" ? momo.number : method === "pay_in_slip" ? slip.number : undefined,
+      paid: method === "cash" ? price.total : 0,
+      balance: method === "cash" ? 0 : price.total,
     };
   }
 
@@ -247,6 +250,7 @@ export default function NewBookingPage() {
     setBusy(true);
     try {
       const created: Booking = await api.createBooking(buildPayload());
+      setCreatedId(created.id);
       // The create response is the write serializer; fetch the full booking for the receipt.
       const full = await api.booking(created.id).catch(() => null);
       setResult(full ? receiptFromBooking(full, driver?.name) : { ...localReceipt(), reference: created.id.slice(0, 8).toUpperCase(), pendingSync: false });
@@ -264,6 +268,7 @@ export default function NewBookingPage() {
 
   function reset() {
     setResult(null);
+    setCreatedId(null);
     setStep(0);
     setCustomer(null);
     setNewCustomer(emptyPerson);
@@ -290,8 +295,18 @@ export default function NewBookingPage() {
                 ? "You're offline. The booking is queued and goes to the server as soon as the connection is back. You can print a provisional receipt now."
                 : `Receipt ${result.reference} for ${result.customer.name}. The customer has been sent an SMS confirmation.`}
             </p>
+            {createdId && start <= todayISO() && (
+              <p className="max-w-md rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary-text">
+                The rental starts today. Hand the car over to record the odometer, fuel and condition it leaves with.
+              </p>
+            )}
             <div className="mt-2 flex flex-wrap justify-center gap-2">
-              <button type="button" className="btn btn-primary" onClick={() => print()}>
+              {createdId && start <= todayISO() && (
+                <Link href={`/dashboard/bookings?open=${createdId}`} className="btn btn-primary">
+                  <KeyRound className="size-4" /> Hand over the car
+                </Link>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={() => print()}>
                 <Printer className="size-4" /> Print receipt
               </button>
               <button type="button" className="btn btn-secondary" onClick={reset}>

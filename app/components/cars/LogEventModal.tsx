@@ -9,14 +9,41 @@ import { todayISO } from "@/app/lib/bookingRules";
 import { apiErrorMessage } from "@/app/lib/errors";
 import { isQueuedOfflineError } from "@/app/lib/client";
 
-type EventType = "maintenance" | "insurance" | "accident" | "other";
+type EventType = "maintenance" | "insurance" | "accident" | "damage" | "fine" | "other";
 
 const TITLES: Record<EventType, string> = {
   maintenance: "Routine service",
   insurance: "Insurance policy",
   accident: "Accident",
+  damage: "Damage",
+  fine: "Traffic fine",
   other: "",
 };
+
+const JOB_TITLES: Record<string, string> = {
+  routine: "Routine service",
+  oil: "Oil change",
+  tire: "Tyres",
+  battery: "Battery",
+  brake: "Brakes",
+  repair: "Repair",
+  other: "",
+};
+
+/** Who caused it / who should pay - so recoveries from customers and drivers aren't forgotten. */
+function Responsible({ value, onChange }: { value: string; onChange: (e: React.ChangeEvent<HTMLSelectElement>) => void }) {
+  return (
+    <Field label="Who is responsible" htmlFor="ev-resp" hint="Customer or driver: collect the cost from them and note it when you resolve the incident.">
+      <select id="ev-resp" className="input" value={value} onChange={onChange}>
+        <option value="unknown">Not known yet</option>
+        <option value="customer">Customer</option>
+        <option value="driver">Company driver</option>
+        <option value="company">Company</option>
+        <option value="third_party">Third party</option>
+      </select>
+    </Field>
+  );
+}
 
 /** Log maintenance, insurance, an accident or a note against a car (PATCH /cars/:id/payload/). */
 export default function LogEventModal({ carId, open, onClose, onSaved }: { carId: string; open: boolean; onClose: () => void; onSaved: () => void }) {
@@ -34,6 +61,8 @@ export default function LogEventModal({ carId, open, onClose, onSaved }: { carId
     policyNumber: "",
     policyType: "comprehensive",
     severity: "minor",
+    maintenanceType: "routine",
+    responsible: "unknown",
   });
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
@@ -41,7 +70,8 @@ export default function LogEventModal({ carId, open, onClose, onSaved }: { carId
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const payload: Record<string, unknown> = { type, title: f.title.trim(), description: f.description.trim(), amount: Number(f.amount) || 0, date: f.date };
-    if (type === "maintenance") Object.assign(payload, { startDate: f.startDate, returnDate: f.returnDate, garage: f.garage });
+    if (type === "maintenance") Object.assign(payload, { startDate: f.startDate, returnDate: f.returnDate, garage: f.garage, maintenanceType: f.maintenanceType });
+    if (type === "accident" || type === "damage" || type === "fine") payload.responsible = f.responsible;
     if (type === "insurance") Object.assign(payload, { provider: f.provider, policyNumber: f.policyNumber, policyType: f.policyType, startDate: f.startDate, endDate: f.endDate });
     if (type === "accident") Object.assign(payload, { severity: f.severity, returnDate: f.returnDate, garage: f.garage });
     setBusy(true);
@@ -66,7 +96,7 @@ export default function LogEventModal({ carId, open, onClose, onSaved }: { carId
       onClose={onClose}
       size="lg"
       title="Log an event"
-      description="Maintenance and repairs put the car out of service until they are completed."
+      description="Garage jobs put the car out of service from the day they start until they are completed. Accidents, damage and fines stay open as incidents until resolved."
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
@@ -90,6 +120,8 @@ export default function LogEventModal({ carId, open, onClose, onSaved }: { carId
             { value: "maintenance", label: "Maintenance" },
             { value: "insurance", label: "Insurance" },
             { value: "accident", label: "Accident" },
+            { value: "damage", label: "Damage" },
+            { value: "fine", label: "Fine" },
             { value: "other", label: "Note" },
           ]}
         />
@@ -99,6 +131,26 @@ export default function LogEventModal({ carId, open, onClose, onSaved }: { carId
 
         {type === "maintenance" && (
           <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Kind of job" htmlFor="ev-mtype" hint="A routine service or oil change resets the next-service reminder when completed.">
+              <select
+                id="ev-mtype"
+                className="input"
+                value={f.maintenanceType}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setF((p) => ({ ...p, maintenanceType: v, title: Object.values(JOB_TITLES).includes(p.title) ? JOB_TITLES[v] : p.title }));
+                }}
+              >
+                <option value="routine">Routine service</option>
+                <option value="oil">Oil change</option>
+                <option value="tire">Tyres</option>
+                <option value="battery">Battery</option>
+                <option value="brake">Brakes</option>
+                <option value="repair">Repair</option>
+                <option value="other">Other</option>
+              </select>
+            </Field>
+            <div className="hidden sm:block" />
             <Field label="Into the garage" htmlFor="ev-start" required>
               <input id="ev-start" type="date" className="input" required value={f.startDate} onChange={set("startDate")} />
             </Field>
@@ -146,7 +198,11 @@ export default function LogEventModal({ carId, open, onClose, onSaved }: { carId
             <Field label="Date of accident" htmlFor="ev-date" required>
               <input id="ev-date" type="date" className="input" required max={todayISO()} value={f.date} onChange={set("date")} />
             </Field>
-            <Field label="Severity" htmlFor="ev-sev" hint={f.severity === "total" ? "A write-off retires the car from the fleet." : undefined}>
+            <Field
+              label="Severity"
+              htmlFor="ev-sev"
+              hint={f.severity === "total" ? "The car is taken off the road until the CEO records its disposal." : undefined}
+            >
               <select id="ev-sev" className="input" value={f.severity} onChange={set("severity")}>
                 <option value="minor">Minor</option>
                 <option value="major">Major</option>
@@ -166,6 +222,22 @@ export default function LogEventModal({ carId, open, onClose, onSaved }: { carId
             <Field label="Repair estimate (GH₵)" htmlFor="ev-amt2">
               <input id="ev-amt2" type="number" min={0} step="0.01" className="input" value={f.amount} onChange={set("amount")} />
             </Field>
+            <Responsible value={f.responsible} onChange={set("responsible")} />
+          </div>
+        )}
+
+        {(type === "damage" || type === "fine") && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={type === "fine" ? "Date of the offence" : "Date found"} htmlFor="ev-date3" required>
+              <input id="ev-date3" type="date" className="input" required max={todayISO()} value={f.date} onChange={set("date")} />
+            </Field>
+            <Field label={type === "fine" ? "Fine (GH₵)" : "Repair estimate (GH₵)"} htmlFor="ev-amt3">
+              <input id="ev-amt3" type="number" min={0} step="0.01" className="input" value={f.amount} onChange={set("amount")} />
+            </Field>
+            <Responsible value={f.responsible} onChange={set("responsible")} />
+            {type === "damage" && (
+              <p className="self-end text-xs text-muted">If it needs a garage, also log a Maintenance job so the car is taken off the road.</p>
+            )}
           </div>
         )}
 

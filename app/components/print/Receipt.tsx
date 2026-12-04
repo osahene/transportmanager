@@ -1,5 +1,5 @@
 import { forwardRef } from "react";
-import { priceBreakdown } from "@/app/lib/bookingRules";
+import { balanceDue, paidAmount, priceBreakdown, VAT_RATE } from "@/app/lib/bookingRules";
 import { formatDate, formatDateTime, formatMoney, titleCase } from "@/app/lib/format";
 import { carOf, num, type Booking } from "@/app/lib/types";
 
@@ -38,6 +38,12 @@ export type ReceiptData = {
   dailyRate: number;
   discount: number;
   total: number;
+  /** Late-return charge added when the car came back. */
+  lateCharge?: number;
+  /** Received, net of refunds. */
+  paid?: number;
+  refunded?: number;
+  balance?: number;
   paymentMethod: string;
   paymentStatus: string;
   paymentRef?: string;
@@ -71,15 +77,19 @@ export function receiptFromBooking(b: Booking, driverName?: string): ReceiptData
     dailyRate: num(b.daily_rate),
     discount: num(b.discount),
     total: num(b.total_amount),
+    lateCharge: num(b.penalty_amount),
+    paid: paidAmount(b),
+    refunded: num(b.refund_amount),
+    balance: balanceDue(b),
     paymentMethod: b.payment_method_display || titleCase(b.payment_method),
     paymentStatus: b.payment_status_display || titleCase(b.payment_status),
-    paymentRef: b.mobile_money_number || b.pay_in_slip_number || undefined,
+    paymentRef: b.payments?.find((p) => p.kind === "payment" && p.reference)?.reference || b.pay_in_slip_number || undefined,
   };
 }
 
-function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Row({ label, value, strong, muted }: { label: string; value: string; strong?: boolean; muted?: boolean }) {
   return (
-    <div className={`flex justify-between py-1 ${strong ? "border-t border-gray-300 pt-2 text-base font-bold" : ""}`}>
+    <div className={`flex justify-between py-1 ${strong ? "border-t border-gray-300 pt-2 text-base font-bold" : ""} ${muted ? "text-xs text-gray-500" : ""}`}>
       <span className={strong ? "" : "text-gray-600"}>{label}</span>
       <span className="tabular-nums">{value}</span>
     </div>
@@ -163,12 +173,16 @@ const Receipt = forwardRef<HTMLDivElement, { data: ReceiptData }>(function Recei
       </section>
 
       <section className="mt-5 ml-auto w-full max-w-sm">
-        <Row label={`Daily rate (excl. ${Math.round(0.12 * 100)}% tax)`} value={formatMoney(p.netDaily)} />
-        <Row label="Days" value={String(data.days)} />
-        <Row label="Subtotal" value={formatMoney(p.subtotal)} />
-        <Row label="Tax (12%)" value={formatMoney(p.tax)} />
+        <Row label={`${data.days} day${data.days === 1 ? "" : "s"} × ${formatMoney(data.dailyRate)}`} value={formatMoney(p.gross)} />
         {data.discount > 0 && <Row label="Discount" value={`− ${formatMoney(data.discount)}`} />}
-        <Row label="Total" value={formatMoney(data.total)} strong />
+        <Row label="Rental total" value={formatMoney(data.total)} strong />
+        <Row muted label={`Includes VAT/levies (${Math.round(VAT_RATE * 100)}%)`} value={formatMoney(p.tax)} />
+        <Row muted label="Amount before tax" value={formatMoney(p.net)} />
+        {!!data.lateCharge && <Row label="Late-return charge" value={formatMoney(data.lateCharge)} />}
+        {!!data.lateCharge && <Row label="Amount due" value={formatMoney(data.total + data.lateCharge)} strong />}
+        {data.paid !== undefined && <Row label="Paid" value={formatMoney(data.paid + (data.refunded ?? 0))} />}
+        {!!data.refunded && <Row label="Refunded" value={`− ${formatMoney(data.refunded)}`} />}
+        {data.balance !== undefined && <Row label="Balance to pay" value={formatMoney(data.balance)} strong />}
         <p className="mt-2 text-right text-gray-600">
           {data.paymentMethod} · {data.paymentStatus}
           {data.paymentRef ? ` · Ref ${data.paymentRef}` : ""}

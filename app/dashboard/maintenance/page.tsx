@@ -43,7 +43,7 @@ export default function MaintenancePage() {
   const [view, setView] = useState<"open" | "done">("open");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [pickCar, setPickCar] = useState("");
-  const [form, setForm] = useState({ date: todayISO(), reason: "", premium: "", start: todayISO() });
+  const [form, setForm] = useState({ date: todayISO(), reason: "", premium: "", start: todayISO(), cost: "", odometer: "" });
   const [busy, setBusy] = useState(false);
 
   const refresh = () => {
@@ -68,7 +68,17 @@ export default function MaintenancePage() {
   async function confirm() {
     if (!dialog || dialog.kind === "new") return;
     setBusy(true);
-    if (dialog.kind === "complete") await attempt(() => api.completeMaintenance(dialog.record.id, form.date), "Marked complete - car is available again", () => (refresh(), close()));
+    if (dialog.kind === "complete")
+      await attempt(
+        () =>
+          api.completeMaintenance(dialog.record.id, {
+            actual_end_date: form.date,
+            cost: form.cost === "" ? undefined : Number(form.cost),
+            odometer: form.odometer === "" ? undefined : Number(form.odometer),
+          }),
+        "Job closed - car is back in service",
+        () => (refresh(), close())
+      );
     if (dialog.kind === "extend") await attempt(() => api.extendMaintenance(dialog.record.id, form.date, form.reason), "New date saved", () => (refresh(), close()));
     if (dialog.kind === "renew")
       await attempt(() => api.renewInsurance(dialog.policy.id, { endDate: form.date, premium: Number(form.premium) || 0, startDate: form.start }), "Policy renewed", () => (refresh(), close()));
@@ -146,7 +156,8 @@ export default function MaintenancePage() {
                             type="button"
                             className="btn btn-primary btn-sm"
                             onClick={() => {
-                              setForm({ ...form, date: today });
+                              const car = cars.find((c) => c.id === r.car);
+                              setForm({ ...form, date: today, cost: String(Number(r.cost) || ""), odometer: car?.mileage ? String(car.mileage) : "" });
                               setDialog({ kind: "complete", record: r });
                             }}
                           >
@@ -258,6 +269,16 @@ export default function MaintenancePage() {
                 onChange={(e) => setForm({ ...form, date: e.target.value })}
               />
             </Field>
+            {dialog.kind === "complete" && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Final cost (GH₵)" htmlFor="dl-cost" hint={`Estimate was ${formatMoney(dialog.record.cost)}`}>
+                  <input id="dl-cost" type="number" min={0} step="0.01" className="input" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+                </Field>
+                <Field label="Odometer (km)" htmlFor="dl-km" hint="Routine services set the next service from this.">
+                  <input id="dl-km" type="number" min={0} className="input" value={form.odometer} onChange={(e) => setForm({ ...form, odometer: e.target.value })} />
+                </Field>
+              </div>
+            )}
             {dialog.kind === "extend" && (
               <Field label="Reason" htmlFor="dl-reason" required>
                 <textarea id="dl-reason" rows={2} className="input" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />

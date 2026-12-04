@@ -8,7 +8,8 @@ import Panel from "../components/ui/Panel";
 import EmptyState from "../components/ui/EmptyState";
 import { StatusBadge } from "../components/ui/Badge";
 import { Skeleton } from "../components/ui/Controls";
-import { useBookings, useCars, useExpiringInsurance, useMaintenance } from "../lib/queries";
+import { useBookings, useCars, useFleetAlerts, useMaintenance } from "../lib/queries";
+import AlertList from "../components/cars/AlertList";
 import { daysBetween, dueToday, ON_RENT, overdueBookings, pickupsToday, todayISO } from "../lib/bookingRules";
 import { carOf, type Booking } from "../lib/types";
 import { formatDate, formatMoney } from "../lib/format";
@@ -45,7 +46,7 @@ export default function TodayPage() {
   const { data: bookings, isLoading: lb } = useBookings();
   const { data: cars, isLoading: lc } = useCars();
   const { data: maintenance = [] } = useMaintenance();
-  const { data: expiring = [] } = useExpiringInsurance();
+  const { data: alerts = [] } = useFleetAlerts();
   const loading = (lb && !bookings) || (lc && !cars);
 
   const all = bookings ?? [];
@@ -161,28 +162,22 @@ export default function TodayPage() {
           )}
         </Panel>
 
-        <Panel title="Insurance expiring" description="Next 30 days" bodyClassName="">
-          {expiring.length === 0 ? (
-            <EmptyState compact icon={ShieldAlert} title="Nothing expiring soon" />
+        <Panel
+          title="Fleet attention"
+          description="Papers, servicing and open incidents"
+          bodyClassName=""
+          actions={
+            alerts.length > 6 ? (
+              <Link href="/dashboard/cars" className="text-xs font-medium text-primary-text hover:underline">
+                All {alerts.length}
+              </Link>
+            ) : undefined
+          }
+        >
+          {alerts.length === 0 ? (
+            <EmptyState compact icon={ShieldAlert} title="All cars in order" />
           ) : (
-            <ul className="divide-y divide-border">
-              {expiring.map((p) => {
-                const car = cars?.find((c) => c.id === p.vehicleId);
-                return (
-                  <li key={p.id}>
-                    <Link href={`/dashboard/cars/${p.vehicleId}`} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-muted/60 sm:px-5">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-foreground">{car ? `${car.make} ${car.model}` : p.provider}</p>
-                        <p className="truncate text-xs text-muted">
-                          {p.provider} · #{p.policyNumber}
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-xs font-medium text-warning-text">{formatDate(p.endDate, { day: "numeric", month: "short" })}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+            <AlertList alerts={alerts} showCar limit={6} />
           )}
         </Panel>
       </div>

@@ -16,6 +16,8 @@ export const keys = {
   maintenance: ["maintenance"] as const,
   insurance: ["insurance"] as const,
   expiring: ["insurance", "expiring"] as const,
+  alerts: ["cars", "alerts"] as const,
+  incidents: ["incidents"] as const,
 };
 
 export const useCars = () => useQuery({ queryKey: keys.cars, queryFn: api.cars });
@@ -32,3 +34,5 @@ export const useStaff = () => useQuery({ queryKey: keys.staff, queryFn: api.staf
 export const useMaintenance = () => useQuery({ queryKey: keys.maintenance, queryFn: api.maintenance });
 export const useInsurance = () => useQuery({ queryKey: keys.insurance, queryFn: () => api.insurance() });
 export const useExpiringInsurance = () => useQuery({ queryKey: keys.expiring, queryFn: () => api.expiringInsurance(30) });
+export const useFleetAlerts = () => useQuery({ queryKey: keys.alerts, queryFn: api.fleetAlerts });
+export const useIncidents = () => useQuery({ queryKey: keys.incidents, queryFn: () => api.incidents(true) });

@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { CarFront, Fuel, Gauge, Users } from "lucide-react";
+import { AlertTriangle, CarFront, Fuel, Gauge, Users } from "lucide-react";
+import AlertList from "@/app/components/cars/AlertList";
 import PageHeader from "@/app/components/ui/PageHeader";
 import Panel from "@/app/components/ui/Panel";
 import EmptyState, { ErrorState } from "@/app/components/ui/EmptyState";
 import { StatusBadge } from "@/app/components/ui/Badge";
 import { SearchInput, Segmented, Skeleton } from "@/app/components/ui/Controls";
-import { useBookings, useCars } from "@/app/lib/queries";
+import { useBookings, useCars, useFleetAlerts } from "@/app/lib/queries";
 import { ON_RENT } from "@/app/lib/bookingRules";
 import { carOf, type CarStatus } from "@/app/lib/types";
 import { formatDate, titleCase } from "@/app/lib/format";
@@ -19,6 +20,18 @@ const OUT: CarStatus[] = ["rented", "reserved", "extended_booking"];
 export default function FleetPage() {
   const { data: cars = [], isLoading, error, refetch } = useCars();
   const { data: bookings = [] } = useBookings();
+  const { data: alerts = [] } = useFleetAlerts();
+  const [showAlerts, setShowAlerts] = useState(false);
+
+  // Alerts per car: count, and whether any is urgent.
+  const alertsByCar = useMemo(() => {
+    const map = new Map<string, { n: number; danger: boolean }>();
+    for (const a of alerts) {
+      const cur = map.get(a.car_id) ?? { n: 0, danger: false };
+      map.set(a.car_id, { n: cur.n + 1, danger: cur.danger || a.level === "danger" });
+    }
+    return map;
+  }, [alerts]);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
 
@@ -46,6 +59,23 @@ export default function FleetPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Fleet" description="Every car, where it is and when it is back. Open one to change its status or log maintenance, insurance or an accident." />
+
+      {alerts.length > 0 && (
+        <Panel
+          title={`Needs attention (${alerts.length})`}
+          description="Insurance, roadworthy, servicing, late returns and open incidents"
+          bodyClassName=""
+          actions={
+            alerts.length > 5 && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAlerts((v) => !v)}>
+                {showAlerts ? "Show fewer" : "Show all"}
+              </button>
+            )
+          }
+        >
+          <AlertList alerts={alerts} showCar limit={showAlerts ? undefined : 5} />
+        </Panel>
+      )}
 
       <Panel bodyClassName="">
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
@@ -78,6 +108,7 @@ export default function FleetPage() {
           <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-3">
             {rows.map((c) => {
               const back = currentTrip.get(c.id);
+              const flag = alertsByCar.get(c.id);
               return (
                 <Link key={c.id} href={`/dashboard/cars/${c.id}`} className="group overflow-hidden rounded-xl border border-border bg-surface transition-shadow hover:shadow-md">
                   <div className="relative aspect-[16/9] bg-surface-muted">
@@ -90,6 +121,16 @@ export default function FleetPage() {
                     <div className="absolute top-3 left-3">
                       <StatusBadge status={c.status} label={c.status_display} />
                     </div>
+                    {flag && (
+                      <span
+                        className={`absolute top-3 right-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+                          flag.danger ? "bg-danger text-white" : "bg-warning-soft text-warning-text"
+                        }`}
+                        title={`${flag.n} item${flag.n === 1 ? "" : "s"} need attention`}
+                      >
+                        <AlertTriangle className="size-3" aria-hidden /> {flag.n}
+                      </span>
+                    )}
                   </div>
                   <div className="space-y-2 p-4">
                     <div className="flex items-baseline justify-between gap-2">

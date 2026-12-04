@@ -25,6 +25,56 @@ export interface Car {
   created_at?: string;
   total_revenue?: Money;
   total_expenses?: Money;
+  roadworthy_expiry?: string | null;
+  service_interval_km?: number;
+  next_service_km?: number | null;
+  next_service_date?: string | null;
+  disposal_date?: string | null;
+}
+
+/** Something about a car that needs attention (from /cars/alerts/ or a car's detail). */
+export interface FleetAlert {
+  level: "danger" | "warning";
+  kind: "insurance" | "roadworthy" | "service" | "maintenance" | "overdue" | "incident";
+  car_id: string;
+  car: string;
+  license_plate: string;
+  title: string;
+  detail?: string;
+  date?: string | null;
+  link?: string | null;
+}
+
+export interface Inspection {
+  id: string;
+  booking?: string | null;
+  booking_reference?: string | null;
+  kind: "pickup" | "return" | "routine";
+  kind_display: string;
+  odometer?: number | null;
+  fuel_level?: number | null;
+  checklist?: Record<string, boolean>;
+  damage_notes?: string;
+  notes?: string;
+  recorded_at: string;
+  recorded_by_name?: string;
+}
+
+export interface Incident {
+  id: string;
+  car: string;
+  booking?: string | null;
+  event_type: "accident" | "damage" | "fine";
+  event_type_display: string;
+  title: string;
+  description?: string;
+  date: string;
+  amount?: Money | null;
+  responsible?: string;
+  responsible_display?: string;
+  resolved: boolean;
+  resolution?: string;
+  created_by_name?: string;
 }
 
 export interface CarDetail extends Car {
@@ -33,7 +83,21 @@ export interface CarDetail extends Car {
   bookings?: Booking[];
   maintenance_records?: MaintenanceRecord[];
   insurance_policies?: InsurancePolicy[];
-  timeline_events?: { id: string; event_type: string; title: string; description?: string; date: string; amount?: number; cost?: number; status?: string }[];
+  inspections?: Inspection[];
+  incidents?: Incident[];
+  alerts?: FleetAlert[];
+  timeline_events?: {
+    id: string;
+    type?: string;
+    event_type: string;
+    title: string;
+    description?: string;
+    date: string;
+    amount?: number;
+    cost?: number;
+    status?: string;
+    by?: string;
+  }[];
 }
 
 export interface Guarantor {
@@ -107,12 +171,30 @@ export interface Booking {
   driver_license_expiry_date?: string | null;
   penalty_amount?: Money | null;
   refund_amount?: Money | null;
+  /** Rental total plus any late charge. */
+  amount_due?: Money;
+  balance_due?: Money;
+  actual_return_time?: string | null;
+  return_mileage?: number | null;
+  payments?: BookingPaymentRow[];
+  inspections?: Inspection[];
   cancellation_reason?: string;
   mobile_money_provider?: string;
   mobile_money_number?: string;
   pay_in_slip_bank?: string;
   pay_in_slip_number?: string;
   created_at: string;
+}
+
+export interface BookingPaymentRow {
+  id: string;
+  kind: "payment" | "refund";
+  amount: number;
+  method: string;
+  method_display: string;
+  reference?: string;
+  note?: string;
+  received_at: string;
 }
 
 export interface Staff {
